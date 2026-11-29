@@ -2,75 +2,106 @@
 
 KamKontroller is a Linux desktop camera console for V4L2 cameras. It brings a live preview,
 camera controls, video recording, still photos, and timelapse capture into one Qt application.
-Controls and menu values are read from the selected device at runtime, so the interface follows
-what each camera actually exposes.
+Controls, formats, and menu values are read from the selected device at runtime, so the interface
+follows what each camera actually exposes.
 
 ## What It Does
 
-- Discovers available V4L2 video devices and switches between cameras.
-- Shows a live FFmpeg preview.
-- Reads, adjusts, and resets the controls reported by `v4l2-ctl`.
-- Captures H.264 MP4 video, JPEG photos, and timelapse video.
-- Lets you choose a persistent default folder for captures.
-- Shows FFmpeg output in an in-app log window to help diagnose capture problems.
+- Discovers V4L2 capture devices and picks up cameras as they are plugged in.
+- Shows a live preview that **keeps running at full frame rate while recording**.
+- Reads and adjusts every control the driver reports (sliders, menus, toggles, buttons), and keeps
+  dependent controls in sync, e.g. turning auto exposure on greys out manual exposure.
+- Lets you pick the camera's pixel format, resolution, and frame rate.
+- Records H.264 (or MJPEG) video, takes JPEG photos, and records timelapses with a configurable
+  interval.
+- Includes a debug console with live pipeline statistics and the full application log.
 
-During capture, the preview pauses because FFmpeg takes ownership of the camera stream, then
-reconnects when capture finishes. Timelapse output is encoded at 24 fps and has a maximum
-capture duration of 75,600 seconds.
+## How It Works
+
+KamKontroller talks to the camera directly through the V4L2 kernel API. It uses no FFmpeg,
+GStreamer, or `v4l2-ctl`.
+
+```
+camera ──mmap──▶ capture thread ──▶ latest-frame slot ──▶ preview (UI thread)
+                     │
+                     └──▶ recorder queue ──▶ encoder thread (x264 / libjpeg-turbo) ──▶ .mkv
+```
+
+A single capture thread owns the stream and hands every frame to both the preview and the
+recorder, the way OBS does, so starting a recording never pauses the preview. The encoder runs on
+its own thread behind a bounded queue. If it ever falls behind it drops frames, and the drops show
+up in the debug console instead of stalling capture.
+
+Recordings are written as Matroska (`.mkv`) by a small built-in muxer. The file is flushed every
+two seconds and stays playable even if the app or the machine dies mid-recording.
 
 ## Requirements
 
 - Linux with a V4L2-compatible camera
-- CMake 3.21 or newer
-- A C++17 compiler
-- Qt 6.2 or newer, with the Widgets component
-- `v4l2-ctl` (provided by `v4l-utils`)
-- `ffmpeg`
+- CMake 3.21 or newer, a C99 and C++17 compiler, and `pkg-config`
+- Qt 6.2 or newer (Widgets)
+- libjpeg-turbo 3.0 or newer (`libturbojpeg`)
+- libx264, optional; without it, video is recorded as MJPEG
 
-The application launches without a camera, but camera features require the runtime tools and a
-device the current user can access. On many Linux distributions, camera access is granted through
-membership in the `video` group; log out and back in after changing group membership.
+On Arch Linux: `pacman -S cmake qt6-base libjpeg-turbo x264`. On Debian/Ubuntu:
+`apt install cmake qt6-base-dev libturbojpeg0-dev libx264-dev pkg-config`.
+
+Camera access usually requires membership in the `video` group. Log out and back in after
+changing group membership.
 
 ## Build and Run
 
 ```sh
-cmake -S . -B build
+cmake -S . -B build -G Ninja
 cmake --build build
 ./build/kamkontroller
 ```
 
-To install the built executable into the configured install prefix:
+Command-line options:
+
+| Option | Purpose |
+| --- | --- |
+| `--debug`, `-d` | Open the debug console at startup and enable verbose logging |
+| `--verbose` | Verbose logging to stderr |
+| `--controls` | Open the controls panel at startup |
+| `--screenshot FILE` | Save a screenshot of the window and exit (testing) |
+| `--auto MODE:SECONDS` | Click capture in `video`, `photo` or `timelapse` mode, stop, and quit (testing) |
+
+`KAM_DEBUG=1` in the environment has the same effect as `--debug`.
+
+A headless end-to-end test runs against a real camera. It checks streaming, controls, recording
+in each codec, timelapse, photos, and a live resolution switch, and that the preview keeps
+running while recording:
 
 ```sh
-cmake --install build
+./build/kamkontroller-selftest /dev/video0 /tmp
 ```
 
 ## Using KamKontroller
 
-1. Connect a camera and click **Scan** if it is not listed. Use the camera picker to select a
-	 device.
-2. The live preview starts automatically. Open **Controls** to adjust the controls reported by
-	 the selected camera, or choose **Reset defaults** to restore its reported defaults.
-3. Choose **Video**, **Camera**, or **Timelapse** mode and use the matching capture button.
-4. Open **Settings > Default save location...** to choose one folder for all captures. This
-	 setting persists between launches.
-5. If FFmpeg reports an error, open the log viewer at the bottom of the window for details.
+1. Pick a camera at the top. New cameras appear automatically, and **Scan** forces a rescan.
+2. Open **Controls** (Ctrl+K) to adjust image controls or the stream format. Press Esc or **Close**
+   to hide the panel. **Reset defaults** restores the driver's defaults.
+3. Choose **Video**, **Photo**, or **Timelapse** and press the capture button (or Space).
+4. **Settings > Video codec** switches between H.264 (small files) and MJPEG (lowest CPU).
+5. **Settings > Default save location...** sets one folder for all captures. This persists.
+6. **View > Debug console** (F12) shows logs and live stats. **View > Stream statistics overlay**
+   (Ctrl+I) draws them on the preview.
 
 By default, captures are placed in `~/kamkontroller/videos`, `~/kamkontroller/pictures`, or
-`~/kamkontroller/timelapse`, depending on the capture type. The required folders are created
-automatically. When a custom default save location is set, all capture types use that folder.
+`~/kamkontroller/timelapse`, depending on the capture type.
 
 ## Troubleshooting
 
-- **No camera appears:** check that the camera is connected and visible to `v4l2-ctl --list-devices`.
-- **Permission denied:** confirm the current user can access the camera device (often through the
-	Linux `video` group).
-- **Preview or capture does not start:** confirm `ffmpeg` and `v4l2-ctl` are installed and on
-	`PATH`, and that another application is not using the camera.
-- **Controls are missing or unavailable:** the app can only show controls reported by the selected
-	device; some devices expose no adjustable controls.
-- **Capture fails:** inspect the in-app FFmpeg log and verify that the destination folder is
-	writable and that the camera supports the requested stream.
+- **No camera appears:** check that the camera shows up as `/dev/video*` and that your user can
+  open it (usually through the `video` group).
+- **"Device or resource busy":** another application (browser, video call) is using the camera.
+- **"Not enough USB bandwidth":** choose a lower resolution, or MJPEG, in the controls panel.
+- **Low frame rate in dim light:** many webcams lengthen exposure in low light and drop to around
+  7–15 fps. Add light, or turn off the exposure "dynamic framerate" control if the camera has one.
+  The debug console shows the real capture rate.
+- **Anything else:** open the debug console (F12), reproduce the problem, and use **Copy all**
+  when reporting it.
 
 ## Contributing
 

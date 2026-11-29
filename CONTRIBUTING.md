@@ -14,8 +14,8 @@ and focused features are welcome.
 
 ## Development Setup
 
-KamKontroller requires Linux, CMake 3.21 or newer, a C++17 compiler, Qt 6.2 or newer with
-Widgets, `v4l2-ctl` from `v4l-utils`, and `ffmpeg`. Configure and build with:
+KamKontroller requires Linux, CMake 3.21 or newer, C99 and C++17 compilers, `pkg-config`, Qt 6.2
+or newer with Widgets, libjpeg-turbo 3.0 or newer, and optionally libx264. Configure and build with:
 
 ```sh
 cmake -S . -B build
@@ -25,7 +25,14 @@ cmake --build build
 Launch the app with:
 
 ```sh
-./build/kamkontroller
+./build/kamkontroller --debug
+```
+
+Before sending a change that touches capture or recording, run the hardware self-test with a
+camera attached:
+
+```sh
+./build/kamkontroller-selftest /dev/video0 /tmp
 ```
 
 ## Making a Change
