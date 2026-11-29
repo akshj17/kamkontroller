@@ -1,59 +1,104 @@
 # KamKontroller
 
-KamKontroller is a Linux desktop camera console for V4L2 cameras. It brings a live preview,
-camera controls, video recording, still photos, and timelapse capture into one Qt application.
-Controls, formats, and menu values are read from the selected device at runtime, so the interface
-follows what each camera actually exposes.
+KamKontroller is a Linux desktop camera application for V4L2 capture devices. It combines live preview, camera controls, video recording, still photography, and timelapse capture in a Qt 6 interface.
 
-## What It Does
+The application is native to Linux and communicates directly with the V4L2 kernel API. It does not require FFmpeg or GStreamer.
 
-- Discovers V4L2 capture devices and picks up cameras as they are plugged in.
-- Shows a live preview that **keeps running at full frame rate while recording**.
-- Reads and adjusts every control the driver reports (sliders, menus, toggles, buttons), and keeps
-  dependent controls in sync, e.g. turning auto exposure on greys out manual exposure.
-- Lets you pick the camera's pixel format, resolution, and frame rate.
-- Records H.264 (or MJPEG) video, takes JPEG photos, and records timelapses with a configurable
-  interval.
-- Includes a debug console with live pipeline statistics and the full application log.
+## Features
 
-## How It Works
+- Discovers streaming V4L2 video capture devices and detects newly connected cameras.
+- Shows a live preview while recording.
+- Enumerates and edits supported integer, integer64, boolean, menu, integer-menu, button, and bitmask controls.
+- Displays the stream format, resolution, and frame interval exposed by the camera.
+- Supports switching formats and resolutions while the stream is running.
+- Records Matroska (`.mkv`) video using H.264 or MJPEG.
+- Captures JPEG photos.
+- Captures timelapses at a configurable interval, then plays them back at 24 fps.
+- Keeps an in-app debug log with live capture and encoder statistics.
 
-KamKontroller talks to the camera directly through the V4L2 kernel API. It uses no FFmpeg,
-GStreamer, or `v4l2-ctl`.
+## Architecture
 
-```
-camera ──mmap──▶ capture thread ──▶ latest-frame slot ──▶ preview (UI thread)
-                     │
-                     └──▶ recorder queue ──▶ encoder thread (x264 / libjpeg-turbo) ──▶ .mkv
-```
+KamKontroller is divided into a small, GUI-independent core and a Qt Widgets UI:
 
-A single capture thread owns the stream and hands every frame to both the preview and the
-recorder, the way OBS does, so starting a recording never pauses the preview. The encoder runs on
-its own thread behind a bounded queue. If it ever falls behind it drops frames, and the drops show
-up in the debug console instead of stalling capture.
+- `src/core/` owns V4L2 device access, streaming, frame conversion, capture statistics, and logging.
+- `src/media/` contains pixel conversion, H.264/MJPEG encoders, the recorder, and the built-in Matroska writer.
+- `src/ui/` contains the main window, preview, controls panel, and debug window.
+- `tools/selftest.cpp` provides a real-camera end-to-end self-test executable.
 
-Recordings are written as Matroska (`.mkv`) by a small built-in muxer. The file is flushed every
-two seconds and stays playable even if the app or the machine dies mid-recording.
+The capture thread owns the V4L2 stream and keeps the latest frame available for preview rendering. When recording is active, the same capture frames are forwarded to a separate recorder thread. The recorder has a byte-bounded queue of approximately 192 MiB and may drop queued frames if encoding falls behind, rather than blocking camera capture.
+
+`src/media/mkv_writer.c` is a built-in streaming Matroska muxer for a single video track. Video files are periodically flushed and include a duration and seek index during normal shutdown.
+
+## Supported Capture Formats
+
+The V4L2 device wrapper can enumerate and convert the following formats:
+
+- YUYV
+- UYVY
+- MJPEG/JPEG
+- NV12
+- NV21
+- YUV420
+- RGB24
+- BGR24
+- GREY
+
+The recorder uses the original MJPEG or supported YUV data when that avoids an extra conversion; otherwise it encodes from the preview image.
 
 ## Requirements
 
-- Linux with a V4L2-compatible camera
-- CMake 3.21 or newer, a C99 and C++17 compiler, and `pkg-config`
-- Qt 6.2 or newer (Widgets)
+- Linux with a V4L2 streaming video-capture device
+- CMake 3.21 or newer
+- A C99 compiler and C++17 compiler
+- `pkg-config`
+- Qt 6.2 or newer, Widgets module
 - libjpeg-turbo 3.0 or newer (`libturbojpeg`)
-- libx264, optional; without it, video is recorded as MJPEG
+- libx264, optional for H.264 recording
 
-On Arch Linux: `pacman -S cmake qt6-base libjpeg-turbo x264`. On Debian/Ubuntu:
-`apt install cmake qt6-base-dev libturbojpeg0-dev libx264-dev pkg-config`.
+A typical Arch Linux setup is:
 
-Camera access usually requires membership in the `video` group. Log out and back in after
-changing group membership.
+```sh
+sudo pacman -S cmake ninja qt6-base libjpeg-turbo x264 pkgconf
+```
 
-## Build and Run
+A typical Debian/Ubuntu setup is:
+
+```sh
+sudo apt install cmake ninja-build qt6-base-dev libturbojpeg0-dev libx264-dev pkg-config
+```
+
+Install the appropriate Linux video group setup for your distribution if `/dev/videoN` is not accessible. The user commonly needs to belong to the `video` group; log out and back in after membership changes.
+
+## Build
 
 ```sh
 cmake -S . -B build -G Ninja
 cmake --build build
+```
+
+CMake defaults to `RelWithDebInfo` if no build type is selected. H.264 support is enabled when `KAM_WITH_X264=ON` and libx264 is found. If libx264 is unavailable, the build remains usable with MJPEG recording.
+
+To explicitly disable the optional H.264 dependency:
+
+```sh
+cmake -S . -B build -G Ninja -DKAM_WITH_X264=OFF
+cmake --build build
+```
+
+A build produces:
+
+- `build/kamkontroller` — the Qt application
+- `build/kamkontroller-selftest` — the hardware end-to-end test executable
+
+Install only the application with:
+
+```sh
+cmake --install build --prefix ~/.local
+```
+
+## Run
+
+```sh
 ./build/kamkontroller
 ```
 
@@ -61,55 +106,93 @@ Command-line options:
 
 | Option | Purpose |
 | --- | --- |
-| `--debug`, `-d` | Open the debug console at startup and enable verbose logging |
-| `--verbose` | Verbose logging to stderr |
-| `--controls` | Open the controls panel at startup |
-| `--screenshot FILE` | Save a screenshot of the window and exit (testing) |
-| `--auto MODE:SECONDS` | Click capture in `video`, `photo` or `timelapse` mode, stop, and quit (testing) |
+| `-d`, `--debug` | Open the debug window at startup and enable verbose logging |
+| `--verbose` | Send verbose application logging to stderr |
+| `--controls` | Open the camera controls panel at startup |
+| `--screenshot FILE` | Save a screenshot of the main window and visible tool windows, then exit |
+| `--screenshot-delay MS` | Wait time before `--screenshot`; defaults to 2500 ms |
+| `--auto MODE:SECONDS` | Exercise `video`, `photo`, or `timelapse` capture through the real UI and exit |
+| `--help`, `--version` | Display Qt command help or version information |
 
-`KAM_DEBUG=1` in the environment has the same effect as `--debug`.
+`KAM_DEBUG=1` has the same effect as `--debug`.
 
-A headless end-to-end test runs against a real camera. It checks streaming, controls, recording
-in each codec, timelapse, photos, and a live resolution switch, and that the preview keeps
-running while recording:
+For example:
+
+```sh
+./build/kamkontroller --debug --controls
+./build/kamkontroller --auto video:5 --screenshot /tmp/kamkontroller.png
+```
+
+## Using the Application
+
+1. Select a camera in the device picker at the top of the main window. Cameras are rescanned automatically.
+2. Open **Controls** with the `Ctrl+K` shortcut to inspect stream formats and V4L2 controls.
+3. In the controls panel, choose a format, resolution, and frame interval, or adjust controls reported by the driver.
+4. Choose **Video**, **Photo**, or **Timelapse**.
+5. Start capture with the capture button or the `Space` shortcut.
+6. Open **View > Debug console** with `F12`, or enable the stream statistics overlay with `Ctrl+I`.
+
+Controls marked read-only or inactive by the V4L2 driver are not editable. Dependent controls remain synchronized when the driver emits control-change events or is polled again. **Reset defaults** restores writable controls to the defaults reported by the driver.
+
+### Output locations
+
+By default, captures are written below the user's home directory:
+
+- Videos: `~/kamkontroller/videos/`
+- Photos: `~/kamkontroller/pictures/`
+- Timelapses: `~/kamkontroller/timelapse/`
+
+**Settings > Default save location...** replaces these category-specific defaults with one shared folder for every capture mode. The selected folder is persisted in Qt `QSettings`.
+
+Names follow `kamkontroller_yyyyMMdd_hhmmss`, with `_2`, `_3`, and later numeric suffixes for collisions:
+
+- Video and timelapse: `.mkv`
+- Photo: `.jpg`
+
+## Video and Timelapse Behavior
+
+**Video** uses the camera timestamp origin and writes the continuous captured stream to Matroska.
+
+**Timelapse** uses the configured interval from 0.1 to 3600 seconds. It samples frames on that interval and writes synthetic timestamps that play back at 24 fps.
+
+**Settings > Video codec** chooses H.264 or MJPEG. H.264 uses libx264 and produces smaller files. MJPEG uses libjpeg-turbo and is generally lower in complexity. H.264 is unavailable and disabled in builds where libx264 was not found.
+
+## Hardware Self-Test
+
+The project includes a real-hardware, headless end-to-end executable. It is not currently registered with CTest, but it should be run when changing capture or recording code.
 
 ```sh
 ./build/kamkontroller-selftest /dev/video0 /tmp
 ```
 
-## Using KamKontroller
+The test:
 
-1. Pick a camera at the top. New cameras appear automatically, and **Scan** forces a rescan.
-2. Open **Controls** (Ctrl+K) to adjust image controls or the stream format. Press Esc or **Close**
-   to hide the panel. **Reset defaults** restores the driver's defaults.
-3. Choose **Video**, **Photo**, or **Timelapse** and press the capture button (or Space).
-4. **Settings > Video codec** switches between H.264 (small files) and MJPEG (lowest CPU).
-5. **Settings > Default save location...** sets one folder for all captures. This persists.
-6. **View > Debug console** (F12) shows logs and live stats. **View > Stream statistics overlay**
-   (Ctrl+I) draws them on the preview.
+- Enumerates devices, formats, sizes, frame intervals, and controls.
+- Opens a streaming V4L2 device.
+- Verifies control set/read behavior.
+- Checks preview continuity while recording.
+- Records short H.264 and MJPEG videos when supported.
+- Records a timelapse.
+- Exercises a live resolution switch.
+- Encodes a JPEG photo.
+- Checks that the stream stops cleanly.
 
-By default, captures are placed in `~/kamkontroller/videos`, `~/kamkontroller/pictures`, or
-`~/kamkontroller/timelapse`, depending on the capture type.
+Its first discovered control is briefly modified and restored, so hardware availability and write permissions are important. The test writes files to the supplied output directory.
 
 ## Troubleshooting
 
-- **No camera appears:** check that the camera shows up as `/dev/video*` and that your user can
-  open it (usually through the `video` group).
-- **"Device or resource busy":** another application (browser, video call) is using the camera.
-- **"Not enough USB bandwidth":** choose a lower resolution, or MJPEG, in the controls panel.
-- **Low frame rate in dim light:** many webcams lengthen exposure in low light and drop to around
-  7–15 fps. Add light, or turn off the exposure "dynamic framerate" control if the camera has one.
-  The debug console shows the real capture rate.
-- **Anything else:** open the debug console (F12), reproduce the problem, and use **Copy all**
-  when reporting it.
+- **No camera is listed:** verify `/dev/video*`, V4L2 streaming support, and camera permissions.
+- **Device or resource busy:** close applications or browser tabs that currently own the camera.
+- **USB bandwidth errors or low resolution:** select a lower resolution or MJPEG in the controls panel.
+- **Low measured frame rate:** UVC cameras often extend exposure in dim light and may deliver only 7–15 fps. Improve lighting or disable a camera-specific dynamic-framerate control if exposed.
+- **An unsupported control cannot be changed:** some controls are read-only, inactive, grabbed, or disabled by the driver.
+- **No H.264 option:** install libx264 and rebuild with `KAM_WITH_X264=ON`.
+- **Crashes or corrupt output:** open the debug window with `F12`, reproduce the issue, and copy the relevant log section for a report.
 
 ## Contributing
 
-Bug reports, fixes, and focused improvements are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md)
-before opening a pull request. By participating, you agree to follow the
-[Code of Conduct](CODE_OF_CONDUCT.md).
+Bug reports, fixes, documentation improvements, and focused features are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
-KamKontroller is distributed under the GNU General Public License, version 3 only. See
-[LICENSE](LICENSE) for the complete license text.
+KamKontroller is licensed under the GNU General Public License version 3 only. See [LICENSE](LICENSE).
