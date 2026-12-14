@@ -1,11 +1,10 @@
 #include "recorder.h"
 
 #include "core/log.h"
+#include "core/platform_fourcc.h"
 #include "media/mkv_writer.h"
 
 #include <QMetaObject>
-
-#include <linux/videodev2.h>
 
 #include <chrono>
 #include <cmath>

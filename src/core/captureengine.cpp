@@ -1,12 +1,24 @@
 #include "captureengine.h"
 
 #include "core/log.h"
+#include "core/platform_fourcc.h"
 #include "media/pixconv.h"
 
 #include <QMetaObject>
 
+#ifdef __linux__
 #include <linux/videodev2.h>
+#endif
+
 #include <turbojpeg.h>
+#ifndef __linux__
+#include <QCamera>
+#include <QCameraDevice>
+#include <QMediaCaptureSession>
+#include <QMediaDevices>
+#include <QVideoSink>
+#include <QVideoFrame>
+#endif
 
 #include <chrono>
 #include <cstring>
@@ -28,6 +40,65 @@ CaptureEngine::~CaptureEngine()
 bool CaptureEngine::start(const StreamRequest &request, std::string *error)
 {
     stop();
+#ifndef __linux__
+    const QByteArray cameraId = QByteArray::fromHex(QByteArray(request.device.c_str()));
+    QCameraDevice device;
+    for (const QCameraDevice &candidate : QMediaDevices::videoInputs()) {
+        if (candidate.id() == cameraId) {
+            device = candidate;
+            break;
+        }
+    }
+    if (device.isNull()) {
+        if (error)
+            *error = "Selected camera is no longer available";
+        return false;
+    }
+
+    auto *camera = new QCamera(device, this);
+    auto *session = new QMediaCaptureSession(this);
+    auto *sink = new QVideoSink(this);
+    session->setCamera(camera);
+    session->setVideoSink(sink);
+
+    connect(sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &videoFrame) {
+        QImage image = videoFrame.toImage();
+        if (image.isNull())
+            return;
+        image = image.convertToFormat(QImage::Format_RGB32).copy();
+        auto frame = std::make_shared<Frame>();
+        frame->width = image.width();
+        frame->height = image.height();
+        frame->stride = int(image.bytesPerLine());
+        frame->rgb = std::move(image);
+        frame->timestampUs = videoFrame.startTime() >= 0
+            ? videoFrame.startTime()
+            : int64_t(std::chrono::steady_clock::now().time_since_epoch().count() / 1000);
+
+        {
+            std::lock_guard lock(m_frameMutex);
+            m_latest = frame;
+        }
+        {
+            std::lock_guard lock(m_sinkMutex);
+            if (m_sink && m_sink->wantsFrame(frame->timestampUs))
+                m_sink->pushFrame(frame);
+        }
+        if (!m_notifyPending.exchange(true))
+            QMetaObject::invokeMethod(this, [this] { emit frameAvailable(); }, Qt::QueuedConnection);
+    });
+
+    m_camera = camera;
+    m_captureSession = session;
+    m_videoSink = sink;
+    m_format = {0, request.width, request.height, 0, 0, request.interval};
+    m_devicePath = request.device;
+    m_running = true;
+    m_stopRequested = false;
+    camera->start();
+    qCInfo(lcCapture, "started Qt Multimedia camera %s", request.device.c_str());
+    return true;
+#else
     if (!m_device.open(request.device, error))
         return false;
     NegotiatedFormat negotiated;
@@ -61,10 +132,29 @@ bool CaptureEngine::start(const StreamRequest &request, std::string *error)
     m_running = true;
     m_thread = std::thread(&CaptureEngine::run, this);
     return true;
+#endif
 }
 
 void CaptureEngine::stop()
 {
+#ifndef __linux__
+    if (m_camera) {
+        auto *camera = static_cast<QCamera *>(m_camera);
+        camera->stop();
+        if (m_captureSession)
+            static_cast<QMediaCaptureSession *>(m_captureSession)->setCamera(nullptr);
+        delete camera;
+        m_camera = nullptr;
+    }
+    if (m_captureSession) {
+        delete static_cast<QMediaCaptureSession *>(m_captureSession);
+        m_captureSession = nullptr;
+    }
+    m_videoSink = nullptr;
+    m_running = false;
+    m_latest.reset();
+    qCInfo(lcCapture, "Qt Multimedia camera stopped");
+#else
     m_stopRequested = true;
     if (m_thread.joinable())
         m_thread.join();
@@ -73,6 +163,7 @@ void CaptureEngine::stop()
         m_device.close();
         qCInfo(lcCapture, "stream stopped");
     }
+#endif
 }
 
 FramePtr CaptureEngine::takeLatestFrame()
@@ -102,6 +193,7 @@ CaptureStats CaptureEngine::stats() const
 
 bool CaptureEngine::convert(const V4l2Device::Buffer &buf, Frame *frame)
 {
+#ifdef __linux__
     const int w = int(m_format.width);
     const int h = int(m_format.height);
     const int stride = int(m_format.bytesPerLine);
@@ -177,6 +269,11 @@ bool CaptureEngine::convert(const V4l2Device::Buffer &buf, Frame *frame)
     default:
         return false;
     }
+#else
+    Q_UNUSED(buf);
+    Q_UNUSED(frame);
+    return false;
+#endif
 }
 
 void CaptureEngine::run()

@@ -1,6 +1,10 @@
 #include "controlspanel.h"
 
 #include "core/log.h"
+#include "core/platform_fourcc.h"
+#ifdef __linux__
+#include <QSocketNotifier>
+#endif
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -12,12 +16,9 @@
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSlider>
-#include <QSocketNotifier>
 #include <QSpinBox>
 #include <QTimer>
 #include <QVBoxLayout>
-
-#include <linux/videodev2.h>
 
 #include <limits>
 

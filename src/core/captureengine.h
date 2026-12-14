@@ -87,6 +87,11 @@ private:
     CaptureStats m_stats;
 
     void *m_jpeg = nullptr; // tjhandle, used only on the capture thread
+#ifndef __linux__
+    void *m_camera = nullptr;
+    void *m_captureSession = nullptr;
+    void *m_videoSink = nullptr;
+#endif
 };
 
 } // namespace kam

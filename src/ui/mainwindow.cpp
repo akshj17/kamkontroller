@@ -1,6 +1,11 @@
 #include "mainwindow.h"
 
 #include "core/log.h"
+#include "core/platform_fourcc.h"
+#ifdef __linux__
+#include <QFileSystemWatcher>
+#endif
+
 #include "ui/controlspanel.h"
 #include "ui/debugwindow.h"
 #include "ui/previewwidget.h"
@@ -17,7 +22,6 @@
 #include <QElapsedTimer>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFileSystemWatcher>
 #include <QGraphicsDropShadowEffect>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -32,8 +36,6 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
-
-#include <linux/videodev2.h>
 
 using namespace kam;
 
@@ -160,8 +162,10 @@ MainWindow::MainWindow(QWidget *parent)
         if (!m_recorder)
             scanDevices();
     });
+#ifdef __linux__
     auto *watcher = new QFileSystemWatcher({QStringLiteral("/dev")}, this);
     connect(watcher, &QFileSystemWatcher::directoryChanged, m_hotplug, qOverload<>(&QTimer::start));
+#endif
 
     QTimer::singleShot(0, this, &MainWindow::scanDevices);
 }
@@ -418,6 +422,7 @@ void MainWindow::selectDevice(int index)
 
     QElapsedTimer timer;
     timer.start();
+#ifdef __linux__
     V4l2Device probe;
     std::string error;
     if (!probe.open(path.toStdString(), &error)) {
@@ -431,6 +436,10 @@ void MainWindow::selectDevice(int index)
     qCDebug(lcUi, "enumerated formats in %lld ms", timer.restart());
     m_controls->setDevice(path);
     qCDebug(lcUi, "loaded controls in %lld ms", timer.restart());
+#else
+    m_formats.clear();
+    m_controls->setDevice(QString());
+#endif
     const StreamRequest request = preferredRequest(path, m_formats);
     qCDebug(lcUi, "chose format in %lld ms", timer.restart());
     startStream(request);
@@ -441,6 +450,12 @@ StreamRequest MainWindow::preferredRequest(const QString &device, const std::vec
 {
     StreamRequest req;
     req.device = device.toStdString();
+#ifndef __linux__
+    req.fourcc = V4L2_PIX_FMT_MJPEG;
+    req.width = 1280;
+    req.height = 720;
+    req.interval = {1, 30};
+#endif
     const QStringList saved = QSettings().value(settingsKey(device)).toString().split(':');
     if (saved.size() == 5) {
         req.fourcc = saved[0].toUInt();

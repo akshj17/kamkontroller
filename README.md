@@ -45,6 +45,12 @@ The V4L2 device wrapper can enumerate and convert the following formats:
 
 The recorder uses the original MJPEG or supported YUV data when that avoids an extra conversion; otherwise it encodes from the preview image.
 
+## Platform Support
+
+- Linux uses native V4L2 capture, format negotiation, and camera controls.
+- Windows and macOS use Qt Multimedia for discovery and capture.
+- Native V4L2 controls are unavailable outside Linux.
+
 ## Requirements
 
 - Linux with a V4L2 streaming video-capture device
@@ -68,6 +74,28 @@ sudo apt install cmake ninja-build qt6-base-dev libturbojpeg0-dev libx264-dev pk
 ```
 
 Install the appropriate Linux video group setup for your distribution if `/dev/videoN` is not accessible. The user commonly needs to belong to the `video` group; log out and back in after membership changes.
+
+## Windows
+
+Install Qt 6.2+ (Widgets and Multimedia), CMake, Ninja, and Visual Studio 2022, then build through a vcpkg toolchain:
+
+```powershell
+vcpkg install qtbase qtmultimedia libjpeg-turbo x264
+cmake -S . -B build -G Ninja "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+cmake --build build
+```
+
+Grant camera privacy permission in Windows Settings.
+
+## macOS
+
+```sh
+brew install cmake ninja qt libjpeg-turbo x264 pkg-config
+cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH="$(brew --prefix qt)"
+cmake --build build
+```
+
+Grant Camera permission in **System Settings > Privacy & Security > Camera**.
 
 ## Build
 

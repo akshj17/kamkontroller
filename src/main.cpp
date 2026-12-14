@@ -9,12 +9,15 @@
 #include <QSocketNotifier>
 #include <QTimer>
 
+#ifdef __linux__
 #include <csignal>
 #include <sys/signalfd.h>
 #include <unistd.h>
+#endif
 
 int main(int argc, char *argv[])
 {
+#ifdef __linux__
     // Turn SIGINT/SIGTERM/SIGHUP into an event-loop event so an active recording is finalised
     // instead of being cut off (logout sends SIGTERM). The signals are blocked before Qt starts
     // any threads, so every thread inherits the mask and only the signalfd receives them.
@@ -25,6 +28,9 @@ int main(int argc, char *argv[])
     sigaddset(&quitSignals, SIGHUP);
     pthread_sigmask(SIG_BLOCK, &quitSignals, nullptr);
     const int signalFd = signalfd(-1, &quitSignals, SFD_CLOEXEC | SFD_NONBLOCK);
+#else
+    const int signalFd = -1;
+#endif
 
     QApplication application(argc, argv);
     application.setApplicationName("KamKontroller");
@@ -32,7 +38,7 @@ int main(int argc, char *argv[])
     application.setApplicationVersion(QStringLiteral(KAM_VERSION));
 
     QCommandLineParser parser;
-    parser.setApplicationDescription("Linux V4L2 camera console");
+    parser.setApplicationDescription("Cross-platform camera console");
     parser.addHelpOption();
     parser.addVersionOption();
     QCommandLineOption debug({"d", "debug"}, "Open the debug console at startup and enable verbose logging.");
@@ -54,6 +60,7 @@ int main(int argc, char *argv[])
     MainWindow window;
     window.show();
 
+#ifdef __linux__
     if (signalFd >= 0) {
         auto *notifier = new QSocketNotifier(signalFd, QSocketNotifier::Read, &window);
         QObject::connect(notifier, &QSocketNotifier::activated, &window, [&window, signalFd] {
@@ -64,6 +71,7 @@ int main(int argc, char *argv[])
             QApplication::quit();
         });
     }
+#endif
     if (debugMode)
         window.showDebugWindow();
     if (parser.isSet(controls))

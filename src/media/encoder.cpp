@@ -1,13 +1,13 @@
 #include "encoder.h"
 
+#include "core/platform_fourcc.h"
 #include "media/pixconv.h"
-
-#include <linux/videodev2.h>
-#include <turbojpeg.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+
+#include <turbojpeg.h>
 
 #ifdef KAM_HAVE_X264
 extern "C" {
