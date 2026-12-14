@@ -1,16 +1,16 @@
 # KamKontroller
 
-KamKontroller is a Linux desktop camera application for V4L2 capture devices. It combines live preview, camera controls, video recording, still photography, and timelapse capture in a Qt 6 interface.
+KamKontroller is a cross-platform desktop camera application for Linux, Windows, and macOS. It combines live preview, camera controls, video recording, still photography, and timelapse capture in a Qt 6 interface.
 
-The application is native to Linux and communicates directly with the V4L2 kernel API. It does not require FFmpeg or GStreamer.
+Linux uses native V4L2 capture, while Windows and macOS use Qt Multimedia. The application does not require FFmpeg or GStreamer.
 
 ## Features
 
-- Discovers streaming V4L2 video capture devices and detects newly connected cameras.
+- Discovers cameras and detects newly connected devices on supported platforms.
 - Shows a live preview while recording.
-- Enumerates and edits supported integer, integer64, boolean, menu, integer-menu, button, and bitmask controls.
+- Enumerates and edits supported camera controls; native V4L2 controls are available on Linux.
 - Displays the stream format, resolution, and frame interval exposed by the camera.
-- Supports switching formats and resolutions while the stream is running.
+- Supports switching formats and resolutions while the stream is running on Linux.
 - Records Matroska (`.mkv`) video using H.264 or MJPEG.
 - Captures JPEG photos.
 - Captures timelapses at a configurable interval, then plays them back at 24 fps.
@@ -20,18 +20,16 @@ The application is native to Linux and communicates directly with the V4L2 kerne
 
 KamKontroller is divided into a small, GUI-independent core and a Qt Widgets UI:
 
-- `src/core/` owns V4L2 device access, streaming, frame conversion, capture statistics, and logging.
+- `src/core/` owns camera discovery, streaming, frame conversion, capture statistics, and logging. Linux uses V4L2; Windows and macOS use Qt Multimedia.
 - `src/media/` contains pixel conversion, H.264/MJPEG encoders, the recorder, and the built-in Matroska writer.
 - `src/ui/` contains the main window, preview, controls panel, and debug window.
-- `tools/selftest.cpp` provides a real-camera end-to-end self-test executable.
+- `tools/selftest.cpp` provides a Linux real-camera end-to-end self-test executable.
 
-The capture thread owns the V4L2 stream and keeps the latest frame available for preview rendering. When recording is active, the same capture frames are forwarded to a separate recorder thread. The recorder has a byte-bounded queue of approximately 192 MiB and may drop queued frames if encoding falls behind, rather than blocking camera capture.
-
-`src/media/mkv_writer.c` is a built-in streaming Matroska muxer for a single video track. Video files are periodically flushed and include a duration and seek index during normal shutdown.
+The Linux capture thread owns the V4L2 stream and keeps the latest frame available for preview rendering. On Windows and macOS, Qt Multimedia provides frames through a video sink. When recording is active, captured frames are forwarded to a separate recorder thread.
 
 ## Supported Capture Formats
 
-The V4L2 device wrapper can enumerate and convert the following formats:
+The Linux V4L2 device wrapper can enumerate and convert the following formats:
 
 - YUYV
 - UYVY
@@ -53,13 +51,14 @@ The recorder uses the original MJPEG or supported YUV data when that avoids an e
 
 ## Requirements
 
-- Linux with a V4L2 streaming video-capture device
+- Linux, Windows, or macOS
 - CMake 3.21 or newer
 - A C99 compiler and C++17 compiler
-- `pkg-config`
-- Qt 6.2 or newer, Widgets module
+- `pkg-config` on Linux and macOS
+- Qt 6.2 or newer, Widgets module; Multimedia module on Windows and macOS
 - libjpeg-turbo 3.0 or newer (`libturbojpeg`)
 - libx264, optional for H.264 recording
+- A V4L2 streaming capture device and appropriate permissions on Linux
 
 A typical Arch Linux setup is:
 
