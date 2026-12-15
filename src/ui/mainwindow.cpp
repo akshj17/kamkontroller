@@ -404,8 +404,12 @@ void MainWindow::scanDevices()
         m_controls->setDevice({});
         m_controls->setFormats({}, {});
         m_formatLabel->clear();
-        m_preview->clearFrame("No camera found.\nPlug one in — it will be picked up automatically.");
+        m_preview->clearFrame("No camera found.\nConnect a camera or grant camera permission.");
+#ifdef __linux__
         setStatus("No V4L2 capture devices found");
+#else
+        setStatus("No cameras found");
+#endif
         return;
     }
     if (m_devicePicker->currentData().toString() != m_currentDevice || !m_engine->isRunning())
